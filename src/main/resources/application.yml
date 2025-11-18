@@ -1,0 +1,94 @@
+server:
+  port: 8095
+
+spring:
+  application:
+    name: circuit-breaker
+  cloud:
+    config:
+      enabled: false
+  aop:
+    proxy-target-class: true
+
+# Настройки Resilience4j - важно для автоматического создания Circuit Breaker'ов
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        register-health-indicator: true
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        wait-duration-in-open-state: 10s
+        failure-rate-threshold: 50
+        event-consumer-buffer-size: 10
+        record-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
+    instances:
+      userService:
+        base-config: default
+      notificationService:
+        base-config: default
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 5s
+    instances:
+      userService:
+        base-config: default
+      notificationService:
+        base-config: default
+  retry:
+    configs:
+      default:
+        max-attempts: 3
+        wait-duration: 1s
+        retry-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+          - java.io.IOException
+    instances:
+      userService:
+        base-config: default
+      notificationService:
+        base-config: default
+
+# Настройки целевых сервисов - используем Docker имена
+app:
+  services:
+    user-service:
+      base-url: http://user-service:8080/api
+    notification-service:
+      base-url: http://notification-service:8081/api
+
+# Настройки Eureka
+eureka:
+  client:
+    service-url:
+      defaultZone: http://eureka-server:8761/eureka/
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: false
+    hostname: circuit-breaker
+
+# Логирование
+logging:
+  level:
+    io.github.resilience4j: DEBUG
+    org.springframework.web: DEBUG
+    org.aston.learning.circuitbreaker: DEBUG
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,circuitbreakers
+  endpoint:
+    health:
+      show-details: always
+    circuitbreakers:
+      enabled: true
