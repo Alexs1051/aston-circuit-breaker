@@ -2,18 +2,21 @@ package org.aston.learning.stage2.controller;
 
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.HttpServerErrorException;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.servlet.HandlerMapping;
 
+import java.io.IOException;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/circuit-breaker")
@@ -30,101 +33,117 @@ public class CircuitBreakerController {
     @Value("${app.services.notification-service.base-url:http://notification-service:8081}")
     private String notificationServiceUrl;
 
-    @GetMapping("/user-service/{endpoint:.+}")
+    @RequestMapping(value = "/user-service/**", method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE})
     @CircuitBreaker(name = "userService", fallbackMethod = "userServiceFallback")
     @Retry(name = "userService")
-    public ResponseEntity<?> routeToUserService(
-            @PathVariable String endpoint,
-            @RequestParam Map<String, String> allParams,
-            @RequestHeader Map<String, String> headers) {
+    public ResponseEntity<?> routeToUserService(HttpServletRequest request) {
 
-        logger.info("Routing to User Service: {}", endpoint);
+        String originalPath = (String) request.getAttribute(HandlerMapping.PATH_WITHIN_HANDLER_MAPPING_ATTRIBUTE);
+        String endpoint = extractEndpoint(originalPath, "/circuit-breaker/user-service/");
 
-        // Используем Docker имя сервиса
-        String baseUrl = userServiceUrl; // Это http://user-service:8080/api
-        String url = baseUrl + "/" + endpoint;
+        HttpMethod method = HttpMethod.valueOf(request.getMethod());
+        logger.info("Routing {} to User Service: {}", method, endpoint);
 
-        if (!allParams.isEmpty()) {
-            url += "?" + buildQueryString(allParams);
+        String url = userServiceUrl + "/" + endpoint;
+
+        String queryString = request.getQueryString();
+        if (queryString != null && !queryString.isEmpty()) {
+            url += "?" + queryString;
         }
 
-        logger.info("Calling User Service URL: {}", url);
+        logger.info("Calling User Service URL: {} with method: {}", url, method);
 
         HttpHeaders httpHeaders = new HttpHeaders();
-        headers.forEach(httpHeaders::add);
+        Collections.list(request.getHeaderNames())
+                .forEach(headerName -> httpHeaders.add(headerName, request.getHeader(headerName)));
 
-        HttpEntity<String> entity = new HttpEntity<>(httpHeaders);
+        String body = getRequestBody(request);
+
+        HttpEntity<String> entity = new HttpEntity<>(body, httpHeaders);
 
         try {
-            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+            ResponseEntity<String> response = restTemplate.exchange(url, method, entity, String.class);
             logger.info("User Service response: {}", response.getStatusCode());
             return response;
-        } catch (ResourceAccessException e) {
-            logger.error("User Service connection failed: {}", e.getMessage());
-            throw e;
-        } catch (HttpServerErrorException e) {
-            logger.error("User Service returned error: {}", e.getStatusCode());
-            throw e;
         } catch (Exception e) {
-            logger.error("Unexpected error calling User Service: {}", e.getMessage());
+            logger.error("Error calling User Service: {}", e.getMessage());
             throw e;
         }
     }
 
-    @GetMapping("/notification-service/{endpoint:.+}")
+    @RequestMapping(value = "/notification-service/**", method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE})
     @CircuitBreaker(name = "notificationService", fallbackMethod = "notificationServiceFallback")
     @Retry(name = "notificationService")
-    public ResponseEntity<?> routeToNotificationService(
-            @PathVariable String endpoint,
-            @RequestParam Map<String, String> allParams,
-            @RequestHeader Map<String, String> headers) {
+    public ResponseEntity<?> routeToNotificationService(HttpServletRequest request) {
 
-        logger.info("Routing to Notification Service: {}", endpoint);
+        String originalPath = (String) request.getAttribute(HandlerMapping.PATH_WITHIN_HANDLER_MAPPING_ATTRIBUTE);
+        String endpoint = extractEndpoint(originalPath, "/circuit-breaker/notification-service/");
 
-        // Для Notification Service путь должен быть /api/notifications/{endpoint}
-        String actualEndpoint = "api/notifications/" + endpoint;
-        String baseUrl = notificationServiceUrl.replace("/api", ""); // Убираем /api из baseUrl
-        String url = baseUrl + "/" + actualEndpoint;
+        HttpMethod method = HttpMethod.valueOf(request.getMethod());
+        logger.info("Routing {} to Notification Service: {}", method, endpoint);
 
-        if (!allParams.isEmpty()) {
-            url += "?" + buildQueryString(allParams);
+        String baseUrl = notificationServiceUrl.replace("/api", "");
+        String url;
+
+        if (endpoint.equals("health") || endpoint.equals("actuator/health")) {
+            url = baseUrl + "/actuator/health";
+        } else if (endpoint.startsWith("actuator/")) {
+            url = baseUrl + "/" + endpoint;
+        } else if (endpoint.startsWith("api/notifications/")) {
+            url = baseUrl + "/" + endpoint;
+        } else if (endpoint.startsWith("api/")) {
+            String subPath = endpoint.substring(4); // убираем "api/"
+            url = baseUrl + "/api/notifications/" + subPath;
+        } else {
+            url = baseUrl + "/api/notifications/" + endpoint;
         }
 
-        logger.info("Calling Notification Service URL: {}", url);
+        String queryString = request.getQueryString();
+        if (queryString != null && !queryString.isEmpty()) {
+            url += "?" + queryString;
+        }
+
+        logger.info("Calling Notification Service URL: {} with method: {}", url, method);
 
         HttpHeaders httpHeaders = new HttpHeaders();
-        headers.forEach(httpHeaders::add);
+        Collections.list(request.getHeaderNames())
+                .forEach(headerName -> httpHeaders.add(headerName, request.getHeader(headerName)));
 
-        HttpEntity<String> entity = new HttpEntity<>(httpHeaders);
+        String body = getRequestBody(request);
+        HttpEntity<String> entity = new HttpEntity<>(body, httpHeaders);
 
         try {
-            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+            ResponseEntity<String> response = restTemplate.exchange(url, method, entity, String.class);
             logger.info("Notification Service response: {}", response.getStatusCode());
             return response;
-        } catch (ResourceAccessException e) {
-            logger.error("Notification Service connection failed: {}", e.getMessage());
-            throw e;
-        } catch (HttpServerErrorException e) {
-            logger.error("Notification Service returned error: {}", e.getStatusCode());
-            throw e;
         } catch (Exception e) {
-            logger.error("Unexpected error calling Notification Service: {}", e.getMessage());
+            logger.error("Error calling Notification Service: {}", e.getMessage());
             throw e;
+        }
+    }
+
+    private String extractEndpoint(String fullPath, String prefix) {
+        return fullPath.substring(prefix.length());
+    }
+
+    private String getRequestBody(HttpServletRequest request) {
+        try {
+            return request.getReader().lines().collect(Collectors.joining(System.lineSeparator()));
+        } catch (IOException e) {
+            return null;
         }
     }
 
     // Fallback methods
-    public ResponseEntity<Map<String, Object>> userServiceFallback(
-            String endpoint, Map<String, String> params, Map<String, String> headers, Exception ex) {
-
-        logger.warn("User Service fallback triggered for endpoint: {}, error: {}", endpoint, ex.getMessage());
+    public ResponseEntity<Map<String, Object>> userServiceFallback(HttpServletRequest request, Exception ex) {
+        HttpMethod method = HttpMethod.valueOf(request.getMethod());
+        logger.warn("User Service fallback triggered for {}: {}", method, ex.getMessage());
         return createFallbackResponse("User Service", ex);
     }
 
-    public ResponseEntity<Map<String, Object>> notificationServiceFallback(
-            String endpoint, Map<String, String> params, Map<String, String> headers, Exception ex) {
-
-        logger.warn("Notification Service fallback triggered for endpoint: {}, error: {}", endpoint, ex.getMessage());
+    public ResponseEntity<Map<String, Object>> notificationServiceFallback(HttpServletRequest request, Exception ex) {
+        HttpMethod method = HttpMethod.valueOf(request.getMethod());
+        logger.warn("Notification Service fallback triggered for {}: {}", method, ex.getMessage());
         return createFallbackResponse("Notification Service", ex);
     }
 
@@ -141,16 +160,5 @@ public class CircuitBreakerController {
         }
 
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(response);
-    }
-
-    private String buildQueryString(Map<String, String> params) {
-        StringBuilder queryString = new StringBuilder();
-        for (Map.Entry<String, String> entry : params.entrySet()) {
-            if (queryString.length() > 0) {
-                queryString.append("&");
-            }
-            queryString.append(entry.getKey()).append("=").append(entry.getValue());
-        }
-        return queryString.toString();
     }
 }

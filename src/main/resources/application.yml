@@ -10,7 +10,6 @@ spring:
   aop:
     proxy-target-class: true
 
-# Настройки Resilience4j - важно для автоматического создания Circuit Breaker'ов
 resilience4j:
   circuitbreaker:
     configs:
@@ -56,15 +55,13 @@ resilience4j:
       notificationService:
         base-config: default
 
-# Настройки целевых сервисов - используем Docker имена
 app:
   services:
     user-service:
-      base-url: http://user-service:8080/api
+      base-url: http://user-service:8080
     notification-service:
-      base-url: http://notification-service:8081/api
+      base-url: http://notification-service:8081
 
-# Настройки Eureka
 eureka:
   client:
     service-url:
@@ -75,7 +72,6 @@ eureka:
     prefer-ip-address: false
     hostname: circuit-breaker
 
-# Логирование
 logging:
   level:
     io.github.resilience4j: DEBUG
